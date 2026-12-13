@@ -1,0 +1,13 @@
+{
+  "id": "kodzilla",
+  "name": "Кодзилла",
+  "title": "разработчик",
+  "color": "#10B981",
+  "symbol": "hammer.fill",
+  "order": 10,
+  "maxInstances": 3,
+  "worktreePerInstance": true,
+  "skills": ["adr", "anti-ai-writing", "simplify", "run", "code-review", "figma:figma-design-to-code",
+             "argent-react-native-app-workflow", "argent-device-interact", "argent-test-ui-flow", "argent-screenshot-diff"],
+  "guardrails": {}
+}

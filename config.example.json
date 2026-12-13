@@ -1,0 +1,24 @@
+{
+  "projects": [
+    {
+      "name": "my-app",
+      "paths": [
+        "~/code/my-app"
+      ],
+      "color": "#8B5CF6",
+      "spokenName": "Моё приложение"
+    },
+    {
+      "name": "website",
+      "paths": [
+        "~/code/website"
+      ],
+      "color": "#3670E0",
+      "autostart": true
+    }
+  ],
+  "showOtherProjects": true,
+  "onlyRemoteControl": false,
+  "openURL": "https://claude.ai/code",
+  "speechLanguage": "ru-RU"
+}

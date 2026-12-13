@@ -1,0 +1,15 @@
+{
+  "id": "pridira",
+  "name": "Придира",
+  "title": "ревьюер",
+  "color": "#F43F5E",
+  "symbol": "eyeglasses",
+  "order": 50,
+  "maxInstances": 2,
+  "worktreePerInstance": false,
+  "skills": ["code-review", "security-review", "anti-ai-writing", "argent-screenshot-diff"],
+  "guardrails": {
+    "noCodeEdits": true,
+    "allowWrite": ["reviews/**", ".reviews/**"]
+  }
+}

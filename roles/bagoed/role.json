@@ -1,0 +1,17 @@
+{
+  "id": "bagoed",
+  "name": "Багоед",
+  "title": "QA",
+  "color": "#EAB308",
+  "symbol": "ladybug.fill",
+  "order": 20,
+  "maxInstances": 2,
+  "worktreePerInstance": false,
+  "skills": ["argent-test-ui-flow", "argent-qa-e2e", "argent-create-e2e", "argent-device-interact", "argent-screenshot-diff",
+             "argent-screen-recording", "argent-settings-permissions", "argent-ios-simulator-setup",
+             "argent-android-emulator-setup", "argent-react-native-profiler", "anthropic-skills:chrome-browser", "anti-ai-writing"],
+  "guardrails": {
+    "noCodeEdits": true,
+    "allowWrite": ["qa/**", "qa-reports/**", ".qa/**", "**/*.e2e.yaml", "**/*.e2e.yml", ".argent/**"]
+  }
+}

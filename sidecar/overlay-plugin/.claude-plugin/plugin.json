@@ -1,0 +1,5 @@
+{
+  "name": "overlay",
+  "description": "Skills every agent in the Claude Status Avatar overlay gets, in every project and role. Empty in the repository; put shared skills in skills/<name>/SKILL.md. Private skills go to ~/Library/Application Support/ClaudeStatusAvatar/overlay-plugin/ instead.",
+  "version": "1.0.0"
+}

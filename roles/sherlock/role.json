@@ -1,0 +1,14 @@
+{
+  "id": "sherlock",
+  "name": "Шерлок",
+  "title": "ресерч",
+  "color": "#6366F1",
+  "symbol": "magnifyingglass",
+  "order": 30,
+  "maxInstances": 2,
+  "worktreePerInstance": false,
+  "skills": ["anthropic-skills:deep-research", "anti-ai-writing", "claude-api"],
+  "guardrails": {
+    "readOnly": true
+  }
+}

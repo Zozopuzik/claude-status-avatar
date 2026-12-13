@@ -1,0 +1,6 @@
+.build/
+.swiftpm/
+dist/
+.backups/
+.DS_Store
+sidecar/node_modules/

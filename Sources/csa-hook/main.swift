@@ -1,0 +1,105 @@
+// Claude Code runs this on every registered hook event with the event JSON on
+// stdin. It records the session's state in a file the app watches.
+//
+// Rules: print nothing to stdout (for UserPromptSubmit and SessionStart, stdout
+// is added to Claude's context), never block, always exit 0.
+
+import Darwin
+import Foundation
+import StatusCore
+
+let input = FileHandle.standardInput.readDataToEndOfFile()
+guard let payload = HookPayload(json: input) else { exit(0) }
+
+let paths = Paths.default
+let env = ProcessInfo.processInfo.environment
+let now = Date()
+
+/// Parent and short name of `pid`, from the kernel's process table.
+func processInfo(_ pid: pid_t) -> (ppid: pid_t, name: String)? {
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.stride
+    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+    guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+    let name = withUnsafePointer(to: info.kp_proc.p_comm) {
+        $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXCOMLEN) + 1) { String(cString: $0) }
+    }
+    return (info.kp_eproc.e_ppid, name)
+}
+
+let shells: Set<String> = ["sh", "bash", "zsh", "dash", "fish"]
+
+/// The `claude` process that ran this hook. Preferred: an ancestor listed in
+/// Claude Code's registry (`~/.claude/sessions/<pid>.json`) for this very
+/// session. A registry entry for another session is skipped: when one claude
+/// starts another, the outer one is also our ancestor. Fallback: the nearest
+/// ancestor that is not a shell (hooks run as `sh -c ...` under claude).
+func findClaudeProcess(sessionId: String) -> (pid: pid_t, entry: RegistryEntry?)? {
+    var pid = getppid()
+    var firstNonShell: pid_t?
+    for _ in 0..<8 {
+        guard pid > 1, let info = processInfo(pid) else { break }
+        if let entry = RegistryEntry.load(from: paths.registryFile(pid: pid)),
+           entry.sessionId == nil || entry.sessionId == sessionId {
+            return (pid, entry)
+        }
+        if firstNonShell == nil, !shells.contains(info.name) { firstNonShell = pid }
+        pid = info.ppid
+    }
+    return firstNonShell.map { ($0, nil) }
+}
+
+let found = findClaudeProcess(sessionId: payload.sessionId)
+// The registry describes this session; environment variables can be inherited
+// from an outer session (a claude started from another claude's shell), so
+// they only fill in when there is no registry entry.
+let context = HookContext(
+    projectDir: env["CLAUDE_PROJECT_DIR"] ?? found?.entry?.cwd,
+    claudePid: found?.pid,
+    entrypoint: found?.entry?.entrypoint ?? env["CLAUDE_CODE_ENTRYPOINT"],
+    remote: found?.entry.map { $0.bridgeSessionId != nil } ?? (env["CLAUDE_CODE_ENVIRONMENT_KIND"] == "bridge"),
+    bridgeSessionId: found?.entry?.bridgeSessionId,
+    registryStatus: found?.entry.flatMap { $0.sessionId == payload.sessionId ? $0.status : nil }
+)
+
+let file = paths.sessionFile(payload.sessionId)
+let outcome = HookReducer.apply(payload, to: SessionRecord.load(from: file), context: context, now: now)
+switch outcome {
+case .write(let record):
+    try? record.write(to: file)
+case .delete:
+    try? FileManager.default.removeItem(at: file)
+case .ignore:
+    break
+}
+
+// One line per event, metadata only (no prompts, no tool input), so it is easy
+// to see which sessions fire hooks. Capped at ~256 KB.
+if env["CSA_LOG"] != "0" {
+    try? FileManager.default.createDirectory(at: paths.supportDir, withIntermediateDirectories: true)
+    let fields = [
+        ISO8601DateFormatter().string(from: now),
+        payload.event,
+        payload.sessionId,
+        context.entrypoint ?? "-",
+        context.remote ? "remote" : "local",
+        context.claudePid.map { String($0) } ?? "-",
+        payload.toolName ?? payload.notificationType ?? payload.source ?? "-",
+        { switch outcome { case .write(let r): return r.state.rawValue; case .delete: return "deleted"; case .ignore: return "ignored" } }(),
+    ]
+    let line = fields.joined(separator: "\t") + "\n"
+    let log = paths.logFile
+    if let attrs = try? FileManager.default.attributesOfItem(atPath: log.path),
+       let size = attrs[.size] as? Int, size > 256 * 1024 {
+        try? FileManager.default.removeItem(at: log)
+    }
+    if let h = FileHandle(forWritingAtPath: log.path) ?? {
+        FileManager.default.createFile(atPath: log.path, contents: nil)
+        return FileHandle(forWritingAtPath: log.path)
+    }() {
+        h.seekToEndOfFile()
+        h.write(Data(line.utf8))
+        try? h.close()
+    }
+}
+exit(0)

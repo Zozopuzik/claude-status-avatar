@@ -1,0 +1,15 @@
+{
+  "id": "doproschik",
+  "name": "Допросчик",
+  "title": "требования",
+  "color": "#0EA5E9",
+  "symbol": "list.bullet.clipboard.fill",
+  "order": 40,
+  "maxInstances": 1,
+  "worktreePerInstance": false,
+  "skills": ["anti-ai-writing", "adr", "anthropic-skills:docs"],
+  "guardrails": {
+    "noCodeEdits": true,
+    "allowWrite": ["**/*.md", "docs/**", "requirements/**"]
+  }
+}
