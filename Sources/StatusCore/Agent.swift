@@ -497,10 +497,22 @@ public struct ChatMessage: Identifiable, Equatable, Sendable {
     public var consult: ConsultInfo?
 }
 
+/// One thing the agent did during a turn ("читает src/app.ts", "запускает:
+/// swift test"), for the mini chat's live log. `after`: the message it came
+/// after, so the log sits between the messages.
+public struct AgentStep: Identifiable, Equatable, Sendable {
+    public var id: Int
+    public var text: String
+    public var at: Date
+    public var after: Int?
+}
+
 /// What the overlay shows for one conversation: the exchange so far, what the
 /// agent is doing, what it is waiting for, and its settings.
 public struct AgentConversation: Equatable, Sendable {
     public private(set) var messages: [ChatMessage] = []
+    /// What the agent did, newest last (`keepSteps` of them).
+    public private(set) var steps: [AgentStep] = []
     /// A turn is running.
     public private(set) var busy = false
     /// "читает src/main.js", "ждёт разрешения: …"; nil when idle.
@@ -533,6 +545,8 @@ public struct AgentConversation: Equatable, Sendable {
     public private(set) var finishedAt: Date?
     /// Messages kept on screen; older ones drop off the top.
     public static let keep = 80
+    public static let keepSteps = 300
+    private var nextStepID = 0
     private var nextID = 0
     /// The agent message the current turn writes into.
     private var replyID: Int?
@@ -542,7 +556,7 @@ public struct AgentConversation: Equatable, Sendable {
     }
 
     public static func == (a: AgentConversation, b: AgentConversation) -> Bool {
-        a.messages == b.messages && a.busy == b.busy && a.activity == b.activity && a.requests == b.requests
+        a.messages == b.messages && a.steps == b.steps && a.busy == b.busy && a.activity == b.activity && a.requests == b.requests
             && a.sessionId == b.sessionId && a.model == b.model && a.activeModel == b.activeModel && a.mode == b.mode
             && a.skills == b.skills && a.costUSD == b.costUSD && a.commands == b.commands && a.models == b.models
             && a.history == b.history && a.worktree?.path == b.worktree?.path && a.autoAllowed == b.autoAllowed
@@ -586,6 +600,7 @@ public struct AgentConversation: Equatable, Sendable {
             self.skills = skills
         case .activity(let text):
             activity = text
+            step(text)
         case .text(let text):
             if let id = replyID, let i = messages.firstIndex(where: { $0.id == id }) {
                 messages[i].text += "\n\n" + text
@@ -642,6 +657,7 @@ public struct AgentConversation: Equatable, Sendable {
             self.sessionId = sessionId
             restoring = false
             messages = []
+            steps = []
             replyID = nil
             for m in list {
                 // A dispatched task shows as the dispatcher wrote it, as when it was sent.
@@ -685,6 +701,18 @@ public struct AgentConversation: Equatable, Sendable {
         }
     }
 
+    /// Lines that say nothing new ("думает…" between tools) stay out of the log.
+    static func isFiller(_ text: String) -> Bool {
+        ["думает…", "отправлено…"].contains(text)
+    }
+
+    private mutating func step(_ text: String, at: Date = Date()) {
+        guard !Self.isFiller(text), text != steps.last?.text else { return }
+        steps.append(AgentStep(id: nextStepID, text: text, at: at, after: messages.last?.id))
+        nextStepID += 1
+        if steps.count > Self.keepSteps { steps.removeFirst(steps.count - Self.keepSteps) }
+    }
+
     private mutating func finishTurn() {
         busy = false
         activity = nil
@@ -695,7 +723,12 @@ public struct AgentConversation: Equatable, Sendable {
     private mutating func append(_ role: ChatMessage.Role, _ text: String, attachments: [String] = []) {
         messages.append(ChatMessage(id: nextID, role: role, text: text, attachments: attachments))
         nextID += 1
-        if messages.count > Self.keep { messages.removeFirst(messages.count - Self.keep) }
+        if messages.count > Self.keep {
+            messages.removeFirst(messages.count - Self.keep)
+            // Steps that came before the first message kept go with it.
+            let first = messages[0].id
+            steps.removeAll { ($0.after ?? -1) < first }
+        }
     }
 }
 

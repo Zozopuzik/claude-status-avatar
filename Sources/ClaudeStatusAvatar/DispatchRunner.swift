@@ -231,12 +231,7 @@ enum DispatchRunner {
     }
 
     /// `pid` is alive and is this app.
-    static func isOverlay(_ pid: Int32) -> Bool {
-        guard pid > 0, kill(pid, 0) == 0 || errno == EPERM else { return false }
-        var buf = [CChar](repeating: 0, count: 4096)
-        guard proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 else { return false }
-        return String(cString: buf).hasSuffix("/ClaudeStatusAvatar")
-    }
+    static func isOverlay(_ pid: Int32) -> Bool { OverlayProcess.isOverlay(pid) }
 
     /// The app this binary belongs to (for "open …"), else the repository's dist/.
     static var appPath: String {

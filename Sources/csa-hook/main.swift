@@ -2,10 +2,13 @@
 // stdin. It records the session's state in a file the app watches.
 //
 // Rules: print nothing to stdout (for UserPromptSubmit and SessionStart, stdout
-// is added to Claude's context), never block, always exit 0. One exception: a
-// prompt addressed to "Директор Маскарада" (see DirectorMessage) is put into
-// the overlay's inbox here, and the hook answers with JSON context that tells
-// the session what to reply.
+// is added to Claude's context), never block, always exit 0. Two exceptions,
+// both for "Директор Маскарада" (see DirectorMessage and DirectorReply): a
+// prompt addressed to it is put into the overlay's inbox here, and the hook
+// answers with JSON context that tells the session what to reply; and with
+// `--director-wait N` the Stop of that session waits up to N seconds for the
+// agents and blocks the stop with their results (install-hooks.sh gives the
+// Stop hook a timeout above N).
 
 import Darwin
 import Foundation
@@ -109,11 +112,32 @@ if env["CSA_LOG"] != "0" {
 // MARK: - Director
 
 /// `pid` is alive and is the overlay app.
-func isOverlay(_ pid: Int32) -> Bool {
-    guard pid > 0, kill(pid, 0) == 0 || errno == EPERM else { return false }
-    var buf = [CChar](repeating: 0, count: 4096)
-    guard proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 else { return false }
-    return String(cString: buf).hasSuffix("/ClaudeStatusAvatar")
+func isOverlay(_ pid: Int32) -> Bool { OverlayProcess.isOverlay(pid) }
+
+/// `--director-wait N`: how long one Stop may wait for the Director's agents.
+/// Off inside the overlay's own agents (`CSA_DIRECTOR_WAIT=0` from the app):
+/// a held turn there would keep the agent busy and its role's queue stuck.
+let directorWait: TimeInterval? = {
+    guard env["CSA_DIRECTOR_WAIT"] != "0" else { return nil }
+    let args = CommandLine.arguments
+    guard let i = args.firstIndex(of: "--director-wait"), i + 1 < args.count,
+          let n = TimeInterval(args[i + 1]), n > 0 else { return nil }
+    return n
+}()
+
+/// <repo>/Sources/csa-hook/main.swift -> <repo>/roles, as in the app.
+func roleDirs() -> [URL] {
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    return [env["CSA_ROLES_DIR"].map { URL(fileURLWithPath: $0) } ?? repo.appendingPathComponent("roles"),
+            paths.supportDir.appendingPathComponent("roles")]
+}
+
+func overlayRunning() -> Bool { DispatchFiles.loadAgents(paths).map { isOverlay($0.pid) } ?? false }
+
+func printJSON(_ obj: [String: Any]) {
+    if let data = try? JSONSerialization.data(withJSONObject: obj) {
+        FileHandle.standardOutput.write(data)
+    }
 }
 
 /// A message for the Director goes into the inbox; the session is told the ids.
@@ -121,22 +145,35 @@ if payload.event == "UserPromptSubmit", env["CSA_DIRECTOR"] != "0",
    let obj = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
    let prompt = obj["prompt"] as? String,
    let parsed = DirectorMessage.parse(prompt) {
-    // <repo>/Sources/csa-hook/main.swift -> <repo>/roles, as in the app.
-    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    let roleDirs = [env["CSA_ROLES_DIR"].map { URL(fileURLWithPath: $0) } ?? repo.appendingPathComponent("roles"),
-                    paths.supportDir.appendingPathComponent("roles")]
     let projects = AppConfig.load(from: paths.configFile).map { $0.projects.map(\.name) }
-    let lines = DirectorMessage.enqueue(parsed, roles: AgentRoles.load(from: roleDirs), projects: projects,
-                                        paths: paths, now: now)
+    let lines = DirectorMessage.enqueue(parsed, roles: AgentRoles.load(from: roleDirs()), projects: projects,
+                                        paths: paths, replyTo: directorWait == nil ? nil : payload.sessionId, now: now)
     let exe = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
     let cli = exe.deletingLastPathComponent().appendingPathComponent("ClaudeStatusAvatar").path
-    let running = DispatchFiles.loadAgents(paths).map { isOverlay($0.pid) } ?? false
-    let out: [String: Any] = ["hookSpecificOutput": [
+    printJSON(["hookSpecificOutput": [
         "hookEventName": "UserPromptSubmit",
-        "additionalContext": DirectorMessage.context(lines: lines, cli: cli, overlayRunning: running),
-    ]]
-    if let data = try? JSONSerialization.data(withJSONObject: out) {
-        FileHandle.standardOutput.write(data)
+        "additionalContext": DirectorMessage.context(lines: lines, cli: cli, overlayRunning: overlayRunning(),
+                                                     holds: directorWait != nil),
+    ]])
+} else if payload.event == "UserPromptSubmit", env["CSA_DIRECTOR"] != "0", directorWait != nil,
+          let memory = DirectorReply.loadMemory(payload.sessionId, paths: paths),
+          let note = DirectorReply.pendingContext(memory) {
+    // Another message in a Director session whose tasks are not all reported.
+    printJSON(["hookSpecificOutput": ["hookEventName": "UserPromptSubmit", "additionalContext": note]])
+}
+
+/// The Director session ends its turn: wait for its agents, then hand it their results.
+if payload.event == "Stop", env["CSA_DIRECTOR"] != "0", let budget = directorWait,
+   DirectorReply.loadMemory(payload.sessionId, paths: paths) != nil {
+    let obj = (try? JSONSerialization.jsonObject(with: input) as? [String: Any]) ?? [:]
+    let names = Dictionary(AgentRoles.load(from: roleDirs()).map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+    // Claude Code runs the hook as `sh -c "csa-hook … || true"`; when it gives
+    // up on the hook (Esc, timeout) and the shell goes, stop waiting.
+    let parent = getppid()
+    if let reason = DirectorReply.hold(session: payload.sessionId, stopHookActive: obj["stop_hook_active"] as? Bool ?? false,
+                                       budget: budget, paths: paths, roleNames: names, overlayRunning: overlayRunning,
+                                       alive: { getppid() == parent }) {
+        printJSON(["decision": "block", "reason": reason])
     }
 }
 exit(0)

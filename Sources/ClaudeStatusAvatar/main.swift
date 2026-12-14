@@ -18,6 +18,8 @@ import SwiftUI
 ///   remote …             "Подключить к Claude" from outside (RemoteRunner, `remote --help`)
 ///   --login              opened by the LaunchAgent at login: connect the remote-control folders
 ///   --director-demo      with --demo --agent-demo: open the Director's task list
+///   --mini-demo          with --demo --agent-demo: open the made-up agent's mini chat
+///   --tiles-demo         with --demo: one still frame with every kind of tile (layout checks)
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let args = CommandLine.arguments
@@ -28,6 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var autostart: SessionAutostart?
     private var dispatcher: Dispatcher?
     private var remote: RemoteConnector?
+    private var minis: MiniChats?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if args.contains("--speech-check") {
@@ -50,11 +53,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 .appendingPathComponent("csa-demo"), claudeDir: Paths.default.claudeDir) : .default)
         store.openAgent = { [weak agent] id in agent?.open(id) }
         store.agentIdentities = { [weak agent] in agent?.identities ?? [:] }
-        store.openAgentTile = { [weak agent] a in agent?.open(agent: a) }
+        // A click on an agent's tile opens its mini chat window.
+        let minis = MiniChats(agent: agent, store: store)
+        self.minis = minis
+        store.openAgentTile = { [weak minis] a in minis?.open(a) }
+        agent.onInstanceRemoved = { [weak minis] key in minis?.close(key) }
         agent.onAgentsChange = { [weak store] in store?.refresh() }
         store.selectAgent = { [weak agent] id in agent?.selectedID = id }
         let dispatcher = Dispatcher(paths: agent.paths, agent: agent, store: store, demo: demo)
         agent.onEvents = { [weak dispatcher] events in dispatcher?.handle(events) }
+        dispatcher.openAgentChat = { [weak minis] a in minis?.open(a) }
         if demo, args.contains("--agent-demo"), let first = store.agentProfiles.first {
             agent.seedDemo(profile: first)
             dispatcher.seedDemo(folder: first.folder, project: first.name)
@@ -66,6 +74,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panel.layoutIfNeeded()
         PanelMover.shared.restoreOrPlace()
         panel.orderFrontRegardless()
+        if demo, args.contains("--mini-demo"), let first = store.agentProfiles.first {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                MainActor.assumeIsolated { minis.open(ConversationKey(folder: first.folder, role: "kodzilla")) }
+            }
+        }
 
         NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: panel,
                                                queue: .main) { _ in

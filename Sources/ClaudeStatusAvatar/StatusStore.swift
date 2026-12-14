@@ -380,6 +380,7 @@ final class StatusStore: ObservableObject {
     /// `--demo`: cycles every project through working, waiting and idle, so the
     /// window can be looked at without a live session.
     private func demoRecords(now: Date, config: AppConfig) -> [SessionRecord] {
+        if ProcessInfo.processInfo.arguments.contains("--tiles-demo") { return tilesDemo(config: config) }
         let step = Int(now.timeIntervalSince(demoStart) / 4)
         let states: [(SessionState, WaitReason?, String?)] = [
             (.working, nil, "Bash"), (.waiting, .question, nil), (.idle, nil, nil), (.working, nil, "Edit"),
@@ -394,5 +395,26 @@ final class StatusStore: ObservableObject {
                                  updatedAt: demoStart.addingTimeInterval(Double(step) * 4),
                                  startedAt: demoStart, remote: true)
         }
+    }
+
+    /// `--tiles-demo`: one still frame with every kind of tile, for checking
+    /// the layout. The first project: an agent at work on a long tool name
+    /// (demo-0, Кодзилла 2 with --agent-demo) and two sessions, one waiting.
+    /// The second works on a tool too long for the line, the third sleeps,
+    /// the rest have no session, so they are switched off.
+    private func tilesDemo(config: AppConfig) -> [SessionRecord] {
+        let cwds = config.projects.compactMap { $0.paths.first.map { ($0 as NSString).expandingTildeInPath } }
+        guard let first = cwds.first else { return [] }
+        func r(_ id: String, _ cwd: String, _ state: SessionState, _ reason: WaitReason? = nil, _ tool: String? = nil) -> SessionRecord {
+            SessionRecord(sessionId: id, cwd: cwd, state: state, waitReason: reason, tool: tool,
+                          lastEvent: state == .idle ? "Stop" : "PreToolUse",
+                          updatedAt: demoStart, startedAt: demoStart, remote: true)
+        }
+        var out = [r("demo-0", first, .working, nil, "mcp__overlay__ask_role"),
+                   r("demo-1", first, .waiting, .permission),
+                   r("demo-1b", first, .idle)]
+        if cwds.count > 1 { out.append(r("demo-2", cwds[1], .working, nil, "mcp__argent__gesture-tap")) }
+        if cwds.count > 2 { out.append(r("demo-3", cwds[2], .idle)) }
+        return out
     }
 }

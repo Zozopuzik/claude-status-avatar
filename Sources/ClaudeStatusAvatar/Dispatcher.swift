@@ -31,6 +31,8 @@ final class Dispatcher: ObservableObject {
     private let store: StatusStore
     /// "Подключить к Claude", for the Director's menu.
     var remote: RemoteConnector? { store.remote }
+    /// Opens an agent's mini chat (set by the app delegate).
+    var openAgentChat: ((AgentIdentity) -> Void)?
     private let demo: Bool
     private var watcher: DispatchSourceFileSystemObject?
     private var timer: Timer?
@@ -283,6 +285,8 @@ final class Dispatcher: ObservableObject {
         agent.send(t.task, to: key, wire: DispatchPlanner.message(for: t),
                    notice: "Задача от Директора Маскарада · \(t.id)", withAttachments: false)
         scheduleAgentsWrite()
+        // End-to-end tests: watch the agent work in its mini chat (CSA_TEST_SNAPSHOT saves it).
+        if ProcessInfo.processInfo.environment["CSA_TEST_MINI_ON_TASK"] == "1" { openChat(for: t) }
         return true
     }
 
@@ -409,6 +413,7 @@ final class Dispatcher: ObservableObject {
             e.branch = c.worktree?.branch
             e.activity = c.activity
             e.waitingFor = c.requests.first.map { $0.detail.isEmpty ? $0.title : "\($0.title): \($0.detail.prefix(300))" }
+            e.waitingId = c.requests.first?.id
             e.task = c.lastTask
             e.taskId = running[id] ?? tasks.first { $0.conversation == id }?.id
             e.summary = c.summary
@@ -423,12 +428,17 @@ final class Dispatcher: ObservableObject {
 
     // MARK: - For the views
 
-    /// Opens the chat of the agent that took a task.
+    /// Opens the mini chat of the agent that took a task; the list stays.
     func openChat(for t: DispatchTask) {
         let instance = t.instance ?? 1
         let r = agent.role(t.role)
-        agent.open(agent: AgentIdentity(roleID: r.id, roleName: r.name, instance: instance, color: r.color, folder: t.folder))
-        listOpen = false
+        let who = AgentIdentity(roleID: r.id, roleName: r.name, instance: instance, color: r.color, folder: t.folder)
+        if let openAgentChat {
+            openAgentChat(who)
+        } else {
+            agent.open(agent: who)
+            listOpen = false
+        }
     }
 
     /// What an unfinished task is doing now, from its agent's conversation.
@@ -469,5 +479,7 @@ final class Dispatcher: ObservableObject {
             t("t-demo-1", "bagoed", "Прогони e2e на симуляторе после правок онбординга", .failed, 5400),
         ]
         if ProcessInfo.processInfo.arguments.contains("--director-demo") { listOpen = true }
+        // --tiles-demo: a task from yesterday, whose time ("13 дек 14:05") makes the tile's line long.
+        if ProcessInfo.processInfo.arguments.contains("--tiles-demo") { tasks[1].createdAt.addTimeInterval(-86_400) }
     }
 }

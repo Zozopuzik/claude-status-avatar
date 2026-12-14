@@ -15,37 +15,44 @@ struct DirectorTile: View {
     static let color = "#A855F7"
 
     var body: some View {
-        VStack(spacing: 7) {
+        TileBody {
             FaceWithBadges(project: face, sprite: "director", count: dispatcher.working + dispatcher.waiting)
-            VStack(spacing: 2) {
-                Text(Self.name)
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                Text(statusLine)
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(dispatcher.waiting > 0 ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
-                    .lineLimit(1)
-                    .contentTransition(.opacity)
-                // The last tasks given out: role, project, time.
-                ForEach(recent) { t in
-                    Text("\(dispatcher.roleName(t)) · \(t.project) · \(DispatchReport.time(t.createdAt))")
-                        .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+        } title: {
+            // The one name wider than the tile: a little smaller, never cut.
+            Text(verbatim: Self.name)
+                .font(TileGrid.titleFont)
+                .minimumScaleFactor(0.85)
+        } status: {
+            Text(verbatim: statusLine)
+                .font(TileGrid.statusFont)
+                .foregroundStyle(dispatcher.waiting > 0 ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
+                .contentTransition(.opacity)
+        } lines: {
+            // The last tasks given out: role, project, time. A project name
+            // too long for the line is left out rather than cut in the middle;
+            // if even that is too long ("Допросчик · 13 дек 14:05"), the role
+            // is cut and the time stays whole.
+            ForEach(recent) { t in
+                let who = dispatcher.roleName(t), time = DispatchReport.time(t.createdAt)
+                ViewThatFits(in: .horizontal) {
+                    Text(verbatim: "\(who) · \(t.project) · \(time)")
+                    Text(verbatim: "\(who) · \(time)")
+                    HStack(spacing: 0) {
+                        Text(verbatim: who).truncationMode(.tail)
+                        Text(verbatim: " · \(time)").fixedSize()
+                    }
                 }
-                if recent.isEmpty {
-                    Text("задач пока нет")
-                        .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                        .foregroundStyle(.tertiary)
-                }
+                .font(TileGrid.smallFont)
+                .foregroundStyle(.tertiary)
+                .tileLine()
+            }
+            if recent.isEmpty {
+                Text(verbatim: "задач пока нет")
+                    .font(TileGrid.smallFont)
+                    .foregroundStyle(.tertiary)
+                    .tileLine()
             }
         }
-        .frame(width: 136)
-        .padding(.top, 12)
-        .padding(.bottom, 10)
-        .frame(maxHeight: .infinity, alignment: .top)
         .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .modifier(GlassTile(tint: tint, id: "director", space: glassSpace))
         .onTapGesture {

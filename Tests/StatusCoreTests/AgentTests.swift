@@ -301,4 +301,35 @@ final class NewAgentMenuTests: XCTestCase {
         XCTAssertEqual(AgentRoles.menuOrder(AgentRoles.load(from: [repo.appendingPathComponent("roles")])).map(\.name),
                        ["Кодзилла", "Багоед", "Шерлок", "Допросчик", "Придира", "Claude"])
     }
+
+    func testStepsLogWhatTheAgentDidBetweenMessages() {
+        var c = AgentConversation()
+        c.userSent("Почини тест")
+        c.apply(.activity("думает…"))
+        c.apply(.activity("читает Tests/CartTests.swift"))
+        c.apply(.activity("читает Tests/CartTests.swift"))
+        c.apply(.activity("думает…"))
+        c.apply(.text("Нашёл причину."))
+        c.apply(.activity("запускает: swift test"))
+        c.apply(.activity("ждёт разрешения: git push"))
+        XCTAssertEqual(c.steps.map(\.text), ["читает Tests/CartTests.swift", "запускает: swift test", "ждёт разрешения: git push"])
+        let user = c.messages[0].id, reply = c.messages[1].id
+        XCTAssertEqual(c.steps.map(\.after), [user, reply, reply])
+        XCTAssertEqual(Set(c.steps.map(\.id)).count, 3)
+        // A restored transcript has no steps; a new dialog neither.
+        var restored = c
+        restored.apply(.transcript(sessionId: "s", messages: [(role: .user, text: "x")]))
+        XCTAssertTrue(restored.steps.isEmpty)
+        c.clear()
+        XCTAssertTrue(c.steps.isEmpty)
+    }
+
+    func testStepsGoWithTheMessagesThatDropOff() {
+        var c = AgentConversation()
+        c.userSent("first")
+        c.apply(.activity("читает a"))
+        for i in 0..<AgentConversation.keep { c.note("n\(i)") }
+        c.apply(.activity("читает b"))
+        XCTAssertEqual(c.steps.map(\.text), ["читает b"])
+    }
 }

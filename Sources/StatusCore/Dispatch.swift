@@ -46,6 +46,10 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
     public var summary: String?
     public var error: String?
     public var costUSD: Double?
+    /// The Claude Code session that asked for it through "Директор Маскарада":
+    /// that session's Stop hook waits for the result and passes it on
+    /// (`DirectorReply`).
+    public var replyTo: String?
 
     public init(id: String, role: String, project: String, folder: String, task: String, newDialog: Bool = false,
                 source: String = "cli", createdAt: Date = Date(), status: Status = .queued) {
@@ -62,7 +66,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
 
     enum CodingKeys: String, CodingKey {
         case id, role, project, folder, task, newDialog, source, createdAt, status, instance, conversation, sessionId,
-             startedAt, finishedAt, answer, summary, error, costUSD
+             startedAt, finishedAt, answer, summary, error, costUSD, replyTo
     }
 
     /// Other names a hand-written inbox file may use.
@@ -99,6 +103,7 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         summary = try? c.decodeIfPresent(String.self, forKey: .summary)
         error = try? c.decodeIfPresent(String.self, forKey: .error)
         costUSD = try? c.decodeIfPresent(Double.self, forKey: .costUSD)
+        replyTo = try? c.decodeIfPresent(String.self, forKey: .replyTo)
         guard !role.isEmpty else {
             throw DecodingError.dataCorruptedError(forKey: .role, in: c, debugDescription: "empty role")
         }
@@ -172,8 +177,9 @@ public struct AgentStatusEntry: Codable, Equatable, Sendable {
     public var state: State
     /// "читает src/app.ts", "ждёт разрешения: git push".
     public var activity: String?
-    /// The request waiting for a click in the overlay.
+    /// The request waiting for a click in the overlay, and its id.
     public var waitingFor: String?
+    public var waitingId: String?
     /// The last message the agent got (a task or a chat message).
     public var task: String?
     /// The dispatched task it works on or finished last.

@@ -140,10 +140,14 @@ public enum DirectorMessage {
     /// project), and returns the lines the Director session tells the sender.
     /// `projects`: the project names in config.json; a folder given by name
     /// must be one of them (nil: not checked).
+    /// `replyTo`: the Director session; its Stop hook waits for these tasks
+    /// and hands their results to it (`DirectorReply`).
     public static func enqueue(_ parsed: Parsed, roles: [AgentRole], projects: [String]? = nil, paths: Paths,
-                               home: String = NSHomeDirectory(), now: Date = Date(),
+                               replyTo: String? = nil, home: String = NSHomeDirectory(), now: Date = Date(),
                                isDirectory: (String) -> Bool = DispatchCLI.isDirectory) -> [String] {
         var out = parsed.problems.map { "не принято: \($0)" }
+        var given: [String] = []
+        defer { if let replyTo { DirectorReply.remember(given, session: replyTo, paths: paths) } }
         for (i, it) in parsed.items.enumerated() {
             var role = it.role
             if !roles.isEmpty {
@@ -171,8 +175,10 @@ public enum DirectorMessage {
             var t = DispatchTask(id: id, role: role, project: "", folder: looksLikePath ? full : "",
                                  task: it.task, newDialog: it.newDialog, source: "director", createdAt: now)
             if !looksLikePath { t.project = it.folder }
+            t.replyTo = replyTo
             do {
                 try DispatchFiles.enqueue(t, paths: paths)
+                given.append(id)
                 out.append("\(id): \(role) · \(it.folder) · в очереди оверлея")
             } catch {
                 out.append("не принято: не записалось в inbox (\(error.localizedDescription))")
@@ -181,8 +187,10 @@ public enum DirectorMessage {
         return out
     }
 
-    /// The context the Director session gets with the message.
-    public static func context(lines: [String], cli: String, overlayRunning: Bool) -> String {
+    /// The context the Director session gets with the message. `holds`: the
+    /// Stop hook is installed to wait for the results (`--director-wait`), so
+    /// the turn goes on until the agents finish or need a click.
+    public static func context(lines: [String], cli: String, overlayRunning: Bool, holds: Bool = false) -> String {
         var s = """
         [Claude Status Avatar] This message is a task for the overlay's agents. The csa-hook has already put it into the \
         overlay's inbox; the overlay starts the agents and shows them on tiles. Do not do the task yourself, do not read or \
@@ -192,6 +200,15 @@ public enum DirectorMessage {
         s += lines.map { "- \($0)" }.joined(separator: "\n")
         if !overlayRunning {
             s += "\n- оверлей сейчас не запущен: задачи подождут в inbox и уйдут агентам, когда он запустится"
+        }
+        let accepted = lines.contains { !$0.hasPrefix("не принято") }
+        if holds && accepted {
+            s += """
+
+
+            Then end your turn. The csa-hook keeps this turn open until the agents finish or need a click in the overlay, \
+            and then tells you their results: pass those on to the sender the way it asks.
+            """
         }
         s += """
 

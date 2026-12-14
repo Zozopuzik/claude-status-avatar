@@ -77,7 +77,7 @@ struct StatusBoard: View {
                 }
             }
         }
-        // Tiles as tall as the tallest one (an agent's tile has a line more).
+        // Tiles as tall as the tallest thing in the row (TileGrid keeps them equal).
         .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -217,48 +217,48 @@ struct AvatarTile: View {
     let store: StatusStore
 
     var body: some View {
-        VStack(spacing: 7) {
+        // Switched off, the face is greyed (AvatarLayerView) and the words stay
+        // as on any tile: no fade over the whole tile.
+        TileBody {
             FaceWithBadges(project: shown, sprite: project.avatarPath == nil ? project.agent?.roleID : nil)
-            VStack(spacing: 2) {
-                // Who: the role ("Кодзилла 2"), or "Claude" without one. Never a folder.
-                Text(project.title)
-                    .font(.system(size: 12, weight: .semibold, design: .rounded))
-                    .lineLimit(1)
-                // What it is doing now.
-                Text(launching ? "запускается…" : Copy.statusLine(for: project))
-                    .font(.system(size: 10.5, weight: .medium))
-                    .foregroundStyle(project.state == .waiting ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
-                    .lineLimit(1)
-                    .contentTransition(.opacity)
-                // An agent's task while it works, its short result after.
-                if let note = project.agent.flatMap({ Copy.agentNote($0, display: project.display) }) {
-                    Text(note)
-                        .font(.system(size: 9.5, weight: .regular))
-                        .foregroundStyle(project.agent?.failed == true && project.state == .idle
-                                         ? AnyShapeStyle(Color.red.opacity(0.8)) : AnyShapeStyle(.secondary))
-                        .multilineTextAlignment(.center)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                // On which project: its name from config.json.
-                Text(project.projectName)
-                    .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+        } title: {
+            // Who: the role ("Кодзилла 2"), or "Claude" without one. Never a folder.
+            Text(verbatim: project.title)
+                .font(TileGrid.titleFont)
+        } status: {
+            // What it is doing now.
+            Text(verbatim: launching ? "запускается…" : Copy.statusLine(for: project))
+                .font(TileGrid.statusFont)
+                .foregroundStyle(project.state == .waiting ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
+                .contentTransition(.opacity)
+        } lines: {
+            // On which project: its name from config.json.
+            Text(verbatim: project.projectName)
+                .font(TileGrid.smallFont)
+                .foregroundStyle(.tertiary)
+                .truncationMode(.middle)
+                .tileLine()
+            // An agent's task while it works, its short result after: two
+            // lines at most, broken between words. The whole text is in its chat.
+            ForEach(Array(noteLines.enumerated()), id: \.offset) { _, line in
+                Text(verbatim: line)
+                    .font(TileGrid.noteFont)
+                    .foregroundStyle(project.agent?.failed == true && project.state == .idle
+                                     ? AnyShapeStyle(Color.red.opacity(0.8)) : AnyShapeStyle(.secondary))
+                    .tileLine()
             }
         }
-        .frame(width: 100)
-        .padding(.top, 12)
-        .padding(.bottom, 10)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .opacity(shown.display == .offline ? 0.62 : 1)
         .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .modifier(GlassTile(tint: tint, id: project.id, space: glassSpace))
         .onTapGesture { store.tap(project) }
         .contextMenu { TileMenu(project: project, store: store) }
         .help(Copy.tooltip(for: project, launchFolder: launchFolder, launching: launching))
         .animation(.easeInOut(duration: 0.35), value: shown.state)
+    }
+
+    private var noteLines: [String] {
+        guard let note = project.agent.flatMap({ Copy.agentNote($0, display: project.display) }) else { return [] }
+        return TileGrid.fit(note, font: TileGrid.noteNSFont, lines: TileGrid.noteLines)
     }
 
     /// While remote-control starts, the face spins its ring as if working: the
@@ -278,6 +278,79 @@ struct AvatarTile: View {
         case .working: return Color(hex: project.color)?.opacity(0.32) ?? .accentColor.opacity(0.28)
         case .idle: return project.justFinished ? .green.opacity(0.25) : nil
         }
+    }
+}
+
+/// The grid every tile shares (the Director's too): the same width, insets
+/// and row heights, so faces, names, statuses and the small lines sit at the
+/// same height on all tiles, whatever each one has to say.
+enum TileGrid {
+    static let width: CGFloat = 136
+    static let inset: CGFloat = 10
+    static let textWidth = width - 2 * inset
+    static let face: CGFloat = 60
+    static let titleHeight: CGFloat = 16
+    static let statusHeight: CGFloat = 14
+    static let lineHeight: CGFloat = 12
+    /// An agent's task (or result) under the folder line: two lines at most.
+    static let noteLines = 2
+
+    static let titleFont = Font.system(size: 12, weight: .semibold, design: .rounded)
+    static let statusFont = Font.system(size: 10.5, weight: .medium)
+    static let smallFont = Font.system(size: 9.5, weight: .medium, design: .rounded)
+    static let noteFont = Font.system(size: 9.5)
+    static let noteNSFont = NSFont.systemFont(ofSize: 9.5)
+
+    /// `text` in whole words on at most `lines` lines of the tile (LineFit).
+    static func fit(_ text: String, font: NSFont, lines: Int) -> [String] {
+        // A point to spare, so a measured fit never meets the edge.
+        LineFit.lines(text, maxLines: lines, width: Double(textWidth) - 1) {
+            Double(($0 as NSString).size(withAttributes: [.font: font]).width)
+        }
+    }
+}
+
+/// A tile's layout on `TileGrid`: face, title, status, then the small lines,
+/// each row of fixed height from the top, so rows line up across the tiles;
+/// the board makes the tiles equally tall.
+struct TileBody<Face: View, Title: View, Status: View, Lines: View>: View {
+    @ViewBuilder let face: () -> Face
+    @ViewBuilder let title: () -> Title
+    @ViewBuilder let status: () -> Status
+    @ViewBuilder let lines: () -> Lines
+
+    var body: some View {
+        VStack(spacing: 0) {
+            face()
+                .frame(width: TileGrid.face, height: TileGrid.face)
+            title()
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .frame(height: TileGrid.titleHeight)
+                .padding(.top, 8)
+            status()
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity)
+                .frame(height: TileGrid.statusHeight)
+            VStack(spacing: 0) { lines() }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 3)
+        }
+        .frame(width: TileGrid.textWidth)
+        .padding(.horizontal, TileGrid.inset)
+        .padding(.top, 14)
+        .padding(.bottom, 12)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
+extension View {
+    /// One of a tile's small lines: one line in its slot, cut with "…".
+    func tileLine() -> some View {
+        lineLimit(1)
+            .frame(maxWidth: .infinity)
+            .frame(height: TileGrid.lineHeight)
     }
 }
 
@@ -309,9 +382,13 @@ struct GlassTile: ViewModifier {
 
 // MARK: - Face
 
-/// The layered avatar (AvatarLayerView.swift) with the state badges on top.
-/// Badges are static, so SwiftUI draws them without per-frame work.
+/// The layered avatar (AvatarLayerView.swift) with the state badges beside it.
+/// Badges are static, so SwiftUI draws them without per-frame work. They sit
+/// just outside the ring (radius 30), on the right: a badge's centre 45.6 pt
+/// from the face's, so a 20 pt badge clears the ring by about 5 pt.
 struct FaceWithBadges: View {
+    static let badgeOffset = CGSize(width: 40, height: 22)
+
     let project: ProjectStatus
     /// A role's own face ("kodzilla", "director"); nil: the project's picture or the robot.
     var sprite: String? = nil
@@ -325,12 +402,12 @@ struct FaceWithBadges: View {
                 .frame(width: 60, height: 60)
             if let symbol = badgeSymbol {
                 Badge(symbol: symbol, color: project.state == .waiting ? .orange : .green)
-                    .offset(x: 22, y: -22)
+                    .offset(x: Self.badgeOffset.width, y: -Self.badgeOffset.height)
                     .transition(.scale.combined(with: .opacity))
             }
             if n > (count == nil ? 1 : 0) {
                 CountBadge(count: n)
-                    .offset(x: 22, y: 22)
+                    .offset(x: Self.badgeOffset.width, y: Self.badgeOffset.height)
             }
         }
         .frame(width: 60, height: 60)
@@ -513,16 +590,17 @@ enum Copy {
         return "\(state) · \(kind) · \(ago)"
     }
 
-    /// The line under an agent's status: its task while it works or waits,
-    /// then the short result ("✓ …", "✗ не вышло: …"), which stays.
+    /// The lines under an agent's status: its task while it works or waits,
+    /// then the short result ("✓ …", "✗ не вышло: …"), which stays. The tile
+    /// fits it into two lines (TileGrid.fit); 300 characters are plenty for that.
     static func agentNote(_ a: AgentIdentity, display: TileState) -> String? {
         guard !a.consult else { return nil }
-        let task = a.task.map { DispatchSummary.cut(DispatchSummary.plain(DispatchPlanner.withoutFooter($0)), 60) }
+        let task = a.task.map { DispatchSummary.cut(DispatchSummary.plain(DispatchPlanner.withoutFooter($0)), 300) }
         switch display {
         case .working, .waiting:
             return task
         case .done, .sleeping, .offline:
-            if let s = a.summary { return (a.failed ? "✗ " : "✓ ") + DispatchSummary.cut(s, 70) }
+            if let s = a.summary { return (a.failed ? "✗ " : "✓ ") + DispatchSummary.cut(s, 300) }
             return task
         }
     }

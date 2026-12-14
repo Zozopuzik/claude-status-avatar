@@ -165,12 +165,16 @@ final class AgentBridge: ObservableObject {
         return n + 1
     }
 
+    /// Called when a parallel agent is closed (its mini chat closes too).
+    var onInstanceRemoved: ((ConversationKey) -> Void)?
+
     /// Closes the last parallel agent (its conversation ends; its worktree stays on disk).
     func removeLastInstance(folder: String, role: String) {
         let n = instances(folder: folder, role: role)
         guard n > 1 else { return }
         let key = ConversationKey(folder: folder, role: role, instance: n)
         reset(key)
+        onInstanceRemoved?(key)
         state.instances[slot(folder, role)] = n - 1
         if shownInstance(folder: folder, role: role) >= n { state.shown[slot(folder, role)] = n - 1 }
         saveState()
@@ -367,6 +371,9 @@ final class AgentBridge: ObservableObject {
         var environment = env
         environment["PATH"] = AgentRuntime.mergedPath(loginPath: loginPath, current: env["PATH"])
         environment["CSA_SUPPORT_DIR"] = paths.supportDir.path
+        // The agents run the same csa-hook: a Director message typed to an
+        // agent still queues its tasks, but its Stop never holds the agent's turn.
+        environment["CSA_DIRECTOR_WAIT"] = "0"
         if environment["CSA_ROLES_DIR"] == nil, let first = Self.roleDirs(paths: paths).first {
             environment["CSA_ROLES_DIR"] = first.path
         }
@@ -584,6 +591,9 @@ final class AgentBridge: ObservableObject {
         var c = AgentConversation()
         c.userSent("Почини падающий тест в StatusCoreTests и отдай на ревью", attachments: ["failure.png"])
         c.apply(.activity("читает Tests/StatusCoreTests/RemoteControlTests.swift"))
+        c.apply(.activity("ищет: warpLaunchConfig в Sources/"))
+        c.apply(.activity("запускает: swift test --filter RemoteControlTests"))
+        c.apply(.activity("правит Tests/StatusCoreTests/RemoteControlTests.swift"))
         c.apply(.text("Нашёл: тест ждёт старое имя Warp-конфигурации. Поправил ожидание, `swift test` зелёный."))
         c.apply(.consult(ConsultInfo(id: "c1", from: "Кодзилла", to: "Придира", toRole: "pridira",
                                      question: "Посмотри diff в Tests/: нет ли там лишнего?", status: .answered,
@@ -596,7 +606,13 @@ final class AgentBridge: ObservableObject {
         conversations[key.id] = c
         selectedID = profile.folder
         isOpen = true
-        // The first demo session is the second developer: its tile shows the role.
-        sessionAgents["demo-0"] = (ConversationKey(folder: profile.folder, role: "kodzilla", instance: 2), false)
+        // The first demo session is the second developer: its tile shows the
+        // role and its task, a long one with an id in it, as Директор gives them.
+        let second = ConversationKey(folder: profile.folder, role: "kodzilla", instance: 2)
+        var c2 = AgentConversation()
+        c2.userSent("В том же дереве, где сделана t-261214-124522-040a, поправь UI плиток, чтобы было аккуратно и красиво: отступы, обрезание статуса и папки.")
+        c2.apply(.activity("спрашивает Придиру"))
+        conversations[second.id] = c2
+        sessionAgents["demo-0"] = (second, false)
     }
 }

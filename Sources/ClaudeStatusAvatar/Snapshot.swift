@@ -27,8 +27,22 @@ enum Snapshot {
                     try? rep.representation(using: .png, properties: [:])?
                         .write(to: dir.appendingPathComponent("window-\(n).png"))
                 }
+                saveMiniChats(into: dir, suffix: "\(n)")
                 if n == shots - 1 { NSApp.terminate(nil) }
             }
+        }
+    }
+
+    /// Every open mini chat window as AppKit draws it: mini-<i>-<suffix>.png.
+    static func saveMiniChats(into dir: URL, suffix: String) {
+        let minis = NSApp.windows.filter { $0 is MiniChatPanel && $0.isVisible }.sorted { $0.title < $1.title }
+        for (i, w) in minis.enumerated() {
+            // The frame view, so the title bar is in the picture too.
+            guard let view = w.contentView?.superview ?? w.contentView,
+                  let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+            view.cacheDisplay(in: view.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?
+                .write(to: dir.appendingPathComponent("mini-\(i)-\(suffix).png"))
         }
     }
 
@@ -48,6 +62,7 @@ enum Snapshot {
                 view.cacheDisplay(in: view.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?
                     .write(to: dir.appendingPathComponent(String(format: "window-%03d.png", n)))
+                saveMiniChats(into: dir, suffix: String(format: "%03d", n))
                 n += 1
                 if n >= 120 { timer.invalidate() }
             }
