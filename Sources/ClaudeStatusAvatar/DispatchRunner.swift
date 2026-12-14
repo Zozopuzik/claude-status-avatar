@@ -226,11 +226,16 @@ enum DispatchRunner {
     /// The overlay that serves this support folder, if it runs: the pid in
     /// `agents.json`, alive and still this app.
     static func overlayPID(_ paths: Paths) -> Int32? {
-        guard let pid = DispatchFiles.loadAgents(paths)?.pid, pid > 0, kill(pid, 0) == 0 || errno == EPERM else { return nil }
+        guard let pid = DispatchFiles.loadAgents(paths)?.pid, isOverlay(pid) else { return nil }
+        return pid
+    }
+
+    /// `pid` is alive and is this app.
+    static func isOverlay(_ pid: Int32) -> Bool {
+        guard pid > 0, kill(pid, 0) == 0 || errno == EPERM else { return false }
         var buf = [CChar](repeating: 0, count: 4096)
-        guard proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 else { return nil }
-        let path = String(cString: buf)
-        return path.hasSuffix("/ClaudeStatusAvatar") ? pid : nil
+        guard proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 else { return false }
+        return String(cString: buf).hasSuffix("/ClaudeStatusAvatar")
     }
 
     /// The app this binary belongs to (for "open …"), else the repository's dist/.

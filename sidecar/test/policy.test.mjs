@@ -18,7 +18,7 @@ test('shell splitting sees every command, quotes and subshells included', () => 
 });
 
 test('ordinary work is not critical', () => {
-  for (const c of ['npm test', 'swift build', 'git status', 'git commit -m "x"', 'git diff main', 'ls -la',
+  for (const c of ['npm test', 'swift build', 'git status', 'git add src/a.ts', 'git diff main', 'ls -la',
     'rm build/out.o', 'rm -r dist', 'mkdir -p tmp', 'cat src/app.ts', 'git log --oneline', 'npm run build',
     'git checkout -b feature/x', 'rm /tmp/scratch.txt', 'rm -f node_modules/.cache/x', 'docker build .', 'vercel dev',
     'npm install', 'env FOO=1 node script.js', 'git push --help'.replace('push', 'pull')]) {
@@ -39,6 +39,41 @@ test('git push and force push', () => {
   assert.equal(bash('npm test && git push origin +main'), 'push');
   assert.match(classifyCritical('Bash', { command: 'git push -f' }, cwd).reason, /force/);
   assert.equal(bash('gh pr merge 12 --squash'), 'push');
+});
+
+test('commits and other writes to git history ask first', () => {
+  for (const c of ['git commit -m "x"', 'git commit --amend --no-edit', 'git -C ../repo commit -am wip', 'git merge feature/x',
+    'git rebase main', 'git rebase -i HEAD~3', 'git cherry-pick abc123', 'git revert HEAD', 'git am < fix.patch',
+    'npm test && git commit -m "fix: x"']) {
+    assert.equal(bash(c), 'commit', c);
+  }
+  for (const c of ['git merge --abort', 'git rebase --abort', 'git cherry-pick --quit', 'git commit --dry-run',
+    'git add -p', 'git stash', 'git checkout -b x', 'git merge-base main HEAD', 'git log --oneline']) {
+    assert.equal(bash(c), null, c);
+  }
+  assert.equal(crit('mcp__github__create_commit', {}), 'commit');
+  assert.equal(crit('mcp__github__list_commits', {}), null);
+  assert.equal(crit('mcp__github__get_commit', {}), null);
+});
+
+test('sending data off the Mac asks first; local servers and plain downloads do not', () => {
+  for (const c of ['curl -X POST https://api.example.com/v1/x -d a=1', 'curl -d @report.json https://example.com/upload',
+    'curl --json \'{"a":1}\' https://api.example.com', 'curl -F file=@build.zip https://files.example.com',
+    'curl -T dist.tgz https://example.com/put', 'curl -XPUT https://example.com/x', 'curl --request DELETE https://x.io/item/1',
+    'wget --post-data=a=1 https://x.io', 'http POST api.example.com name=x', 'xh https://api.io name=x',
+    'scp build.zip user@host:/tmp/', 'rsync -av dist/ deploy@server:/var/www', 'sftp user@host', 'ssh host ls',
+    'nc example.com 80', 'telnet example.com 25', 'curl -d x=1']) {
+    assert.equal(bash(c), 'send-out', c);
+  }
+  for (const c of ['curl https://example.com', 'curl -sSfL https://example.com/install.sh -o install.sh',
+    'curl -X GET https://api.example.com', 'curl http://localhost:3000/api -d x=1', 'curl -X POST http://127.0.0.1:8080/x',
+    'http POST :3000/api a=1', 'wget https://example.com/file.zip', 'scp user@host:/tmp/f .', 'rsync -av src/ backup/',
+    'ssh -V', 'git fetch origin', 'git pull']) {
+    assert.equal(bash(c), null, c);
+  }
+  // A messaging API stays a message, a payment API a payment.
+  assert.equal(bash('curl -d text=hi https://hooks.slack.com/services/x'), 'messages');
+  assert.equal(bash('curl -X POST https://api.stripe.com/v1/charges'), 'payments');
 });
 
 test('rm -rf anywhere, and deletes outside the working folder', () => {
@@ -182,9 +217,12 @@ test('wrappers and shells do not hide critical commands', () => {
 });
 
 test('ordinary developer work stays quiet', () => {
+  // A commit asks as a commit, whatever its message says.
   for (const c of ["git commit -m 'Ignore .env in git'", "git commit -m 'remove `rm -rf build` from docs'",
-    'git commit -F - <<\'EOF\'\nIgnore .env in git\nrm -rf build is gone\nnpm publish later\nEOF',
-    'echo ".env" >> .gitignore', 'grep -n ".env" .gitignore', 'cat .env.test', 'cat .env.local.example',
+    'git commit -F - <<\'EOF\'\nIgnore .env in git\nrm -rf build is gone\nnpm publish later\nEOF']) {
+    assert.equal(bash(c), 'commit', c);
+  }
+  for (const c of ['echo ".env" >> .gitignore', 'grep -n ".env" .gitignore', 'cat .env.test', 'cat .env.local.example',
     'git add src/auth/Credentials.swift', 'npm test -- src/secrets.test.ts', 'fastlane test', 'make release', 'npm run build:release',
     'git config --global user.email', 'npm root -g', 'npm ls -g', 'brew services list', 'brew info jq', 'security find-identity -v -p codesigning',
     'printenv PATH', 'aws s3 cp s3://bucket/key ./x', 'cd sub && npm test', 'timeout 30 npm test', 'nice npm run build', 'cat id_ed25519.pub',

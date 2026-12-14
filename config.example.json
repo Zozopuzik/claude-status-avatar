@@ -20,5 +20,9 @@
   "showOtherProjects": true,
   "onlyRemoteControl": false,
   "openURL": "https://claude.ai/code",
-  "speechLanguage": "ru-RU"
+  "speechLanguage": "ru-RU",
+  "remoteControlFolders": [
+    "~/code/my-app",
+    "~/code"
+  ]
 }

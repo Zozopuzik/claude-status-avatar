@@ -15,6 +15,8 @@ import SwiftUI
 ///   --render-sprites <dir>  write the roles' pixel faces as PNGs and quit
 ///   --status [--config <file>]  print the tiles as computed from the live sessions, quit
 ///   dispatch …           tasks for the overlay's agents from outside (DispatchRunner, `dispatch --help`)
+///   remote …             "Подключить к Claude" from outside (RemoteRunner, `remote --help`)
+///   --login              opened by the LaunchAgent at login: connect the remote-control folders
 ///   --director-demo      with --demo --agent-demo: open the Director's task list
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -25,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var agent: AgentBridge?
     private var autostart: SessionAutostart?
     private var dispatcher: Dispatcher?
+    private var remote: RemoteConnector?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if args.contains("--speech-check") {
@@ -36,14 +39,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return
         }
-        if !demo, let id = Bundle.main.bundleIdentifier,
-           NSRunningApplication.runningApplications(withBundleIdentifier: id).count > 1 {
-            // Already running (started twice): leave the first one.
-            NSApp.terminate(nil)
-            return
-        }
 
         let store = StatusStore(demo: demo, speakInDemo: args.contains("--demo-speech"), announcer: Announcer(logURL: demo ? nil : Paths.default.supportDir.appendingPathComponent("speech.log")))
+        let remote = RemoteConnector(paths: store.paths, inert: demo,
+                                     config: { [weak store] in store?.config ?? AppConfig(projects: []) },
+                                     saveConfig: { [weak store] cfg, reason in store?.save(cfg, reason: reason) ?? false })
+        store.remote = remote
+        self.remote = remote
         let agent = AgentBridge(paths: demo ? Paths(supportDir: FileManager.default.temporaryDirectory
                 .appendingPathComponent("csa-demo"), claudeDir: Paths.default.claudeDir) : .default)
         store.openAgent = { [weak agent] id in agent?.open(id) }
@@ -86,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let autostart = SessionAutostart(store: store)
             self.autostart = autostart
             autostart.run("launch")
+            remote.start(atLogin: args.contains(LoginAgent.loginFlag))
         }
         Snapshot.watch(panel: panel, env: ProcessInfo.processInfo.environment)
         // End-to-end tests: CSA_TEST_SEND sends one message to the agent the
@@ -112,6 +115,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         let menu = NSMenu()
+        menu.addItem(item(remoteTitle, #selector(toggleRemote)))
+        let login = item("Запускать при входе в систему", #selector(toggleLogin))
+        login.state = remote?.loginEnabled == true ? .on : .off
+        menu.addItem(login)
+        menu.addItem(.separator())
         menu.addItem(item("Запустить сессии remote-control", #selector(startSessions)))
         menu.addItem(item(agent?.isOpen == true ? "Спрятать панель агента" : "Показать панель агента", #selector(togglePanel)))
         if !WarpWindows.trusted {
@@ -121,6 +129,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func startSessions() { autostart?.run("menu") }
+
+    private var remoteTitle: String {
+        guard let remote else { return "Подключить к Claude" }
+        if remote.needsFolders { return "Подключить к Claude…" }
+        return (remote.connected ? "Отключить от Claude" : "Подключить к Claude") + " (\(remote.summary))"
+    }
+
+    @objc private func toggleRemote() { remote?.toggle() }
+
+    @objc private func toggleLogin() {
+        guard let remote else { return }
+        remote.setLoginEnabled(!remote.loginEnabled)
+    }
+
+    /// The menu bar's items follow the state each time the menu opens.
+    @objc func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(toggleRemote) {
+            menuItem.title = remoteTitle
+            return remote != nil
+        }
+        if menuItem.action == #selector(toggleLogin) {
+            menuItem.state = remote?.loginEnabled == true ? .on : .off
+        }
+        return true
+    }
 
     @objc private func togglePanel() {
         guard let agent else { return }
@@ -147,6 +180,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Claude Status Avatar"
         let appMenu = NSMenu(title: name)
         appMenu.addItem(withTitle: "О программе \(name)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
+        appMenu.addItem(item("Подключить к Claude", #selector(toggleRemote)))
+        appMenu.addItem(item("Запускать при входе в систему", #selector(toggleLogin)))
         appMenu.addItem(.separator())
         appMenu.addItem(item("Запустить сессии remote-control", #selector(startSessions), key: "r"))
         appMenu.addItem(item("Показать или спрятать панель агента", #selector(togglePanel), key: "j"))
@@ -186,6 +222,11 @@ if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "dispatch" {
     exit(code)
 }
 
+if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "remote" {
+    let code = MainActor.assumeIsolated { RemoteRunner.run(Array(CommandLine.arguments.dropFirst(2))) }
+    exit(code)
+}
+
 if CommandLine.arguments.contains("--status") {
     MainActor.assumeIsolated { StatusSnapshotter.printStatus(arguments: CommandLine.arguments) }
     exit(0)
@@ -210,6 +251,24 @@ if let i = CommandLine.arguments.firstIndex(of: "--make-icon"), i + 1 < CommandL
         exit(1)
     }
 }
+
+// One overlay per support folder (InstanceLock), checked before any window or
+// Dock icon exists. The lock is held until the process ends.
+let instanceLock: InstanceLock? = {
+    let args = CommandLine.arguments
+    guard !args.contains("--demo"), !args.contains("--demo-speech"), !args.contains("--speech-check") else { return nil }
+    switch InstanceLock.acquire(InstanceLock.file(.default), wait: 3) {
+    case .acquired(let lock):
+        return lock
+    case .held(let pid):
+        // Already running on this data: its window is on screen, leave it be.
+        FileHandle.standardError.write(Data("ClaudeStatusAvatar is already running\(pid.map { " (pid \($0))" } ?? ""), quitting\n".utf8))
+        exit(0)
+    case .failed(let why):
+        FileHandle.standardError.write(Data("overlay.lock: \(why); running without the single-instance guard\n".utf8))
+        return nil
+    }
+}()
 
 let app = NSApplication.shared
 let delegate = MainActor.assumeIsolated { AppDelegate() }

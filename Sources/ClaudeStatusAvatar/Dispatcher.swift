@@ -29,6 +29,8 @@ final class Dispatcher: ObservableObject {
     let paths: Paths
     private let agent: AgentBridge
     private let store: StatusStore
+    /// "Подключить к Claude", for the Director's menu.
+    var remote: RemoteConnector? { store.remote }
     private let demo: Bool
     private var watcher: DispatchSourceFileSystemObject?
     private var timer: Timer?
@@ -173,14 +175,15 @@ final class Dispatcher: ObservableObject {
         let fm = FileManager.default
         for url in DispatchFiles.inbox(paths) {
             let name = url.deletingPathExtension().lastPathComponent
-            guard var t = DispatchFiles.load(url), DispatchNames.isValidTaskID(t.id) else {
+            guard var t = DispatchFiles.load(url) else {
                 log("unreadable inbox file \(url.lastPathComponent): set aside")
                 let bad = paths.supportDir.appendingPathComponent("inbox-rejected")
                 try? fm.createDirectory(at: bad, withIntermediateDirectories: true)
                 try? fm.moveItem(at: url, to: bad.appendingPathComponent(url.lastPathComponent))
                 continue
             }
-            if t.id != name { t.id = name }
+            // The CLI names the file after the id; a hand-written file may have neither.
+            t.id = DispatchFiles.inboxID(t, fileName: name)
             if fm.fileExists(atPath: DispatchFiles.taskFile(t.id, paths).path) {
                 // Already taken (the app stopped before removing the file).
                 try? fm.removeItem(at: url)
@@ -195,15 +198,37 @@ final class Dispatcher: ObservableObject {
         var t = incoming
         t.status = .queued
         t.task = t.task.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.source == nil { t.source = "inbox" }
         func reject(_ why: String) {
             t.status = .rejected
             t.error = why
             t.finishedAt = Date()
+            if t.project.isEmpty { t.project = t.folder.isEmpty ? "?" : (t.folder as NSString).lastPathComponent }
             save(t)
             log("rejected \(t.id): \(why)")
         }
+        // A role by its name works too ("Кодзилла").
+        if let role = DispatchCLI.resolveRole(t.role, roles: agent.roles) { t.role = role.id }
         guard t.role == AgentRole.none.id || agent.roles.contains(where: { $0.id == t.role }) else {
             return reject("роли «\(t.role)» нет в оверлее")
+        }
+        // The short form (role, folder, text): the project and its folder the
+        // way `dispatch --project` finds them, a new folder added to config.json.
+        if t.needsResolving {
+            do {
+                let p = try DispatchCLI.resolveProject(t.folder.isEmpty ? t.project : t.folder, config: store.config,
+                                                       warpConfigs: store.launcher.warpConfigs(fresh: true),
+                                                       cwd: NSHomeDirectory())
+                if p.added {
+                    try ConfigFile.save(p.config, paths: paths, reason: "inbox added folder: \(Copy.tilde(p.folder))")
+                }
+                t.project = p.name
+                t.folder = p.folder
+            } catch let e as DispatchError {
+                return reject(e.message)
+            } catch {
+                return reject("config.json не записался: \(error.localizedDescription)")
+            }
         }
         guard DispatchCLI.isDirectory(t.folder) else { return reject("папки \(t.folder) нет") }
         guard !t.task.isEmpty else { return reject("пустая задача") }

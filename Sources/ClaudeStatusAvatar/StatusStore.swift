@@ -21,6 +21,8 @@ final class StatusStore: ObservableObject {
 
     let paths: Paths
     let launcher = SessionLauncher()
+    /// "Подключить к Claude" (set by the app delegate, which keeps it).
+    weak var remote: RemoteConnector?
     /// Opens the chat panel on a profile (set by the app delegate).
     var openAgent: ((String) -> Void)?
     /// Makes a profile the one the chat shows, without showing a hidden panel.

@@ -37,7 +37,11 @@ rm -rf "dist/.ClaudeStatusAvatar.app.old"
 echo "built $PWD/$APP"
 
 if [ "${1:-}" = "--run" ]; then
-  pkill -x ClaudeStatusAvatar 2>/dev/null && sleep 0.5 || true
+  # Wait until the old one is gone: it holds overlay.lock until it exits, and
+  # a new one that finds the lock taken quits.
+  if pkill -x ClaudeStatusAvatar 2>/dev/null; then
+    for _ in $(seq 1 50); do pgrep -x ClaudeStatusAvatar >/dev/null || break; sleep 0.2; done
+  fi
   open "$APP"
   echo "started"
 fi

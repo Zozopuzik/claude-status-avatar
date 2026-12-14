@@ -101,6 +101,9 @@ export function rolePrompt(role, { project, cwd, worktree, instance, others = []
     where.push(`You are ${role.name} #${instance}; another agent of your role may work in the same folder, so keep to the files of your task.`);
   }
   parts.push(where.join(' '));
+  parts.push('Commits, pushes and anything that sends data off this Mac (requests with a body to outside hosts, copies to other ' +
+    'machines, messages to people) wait for the person to click "Разрешить" in the overlay, and they may be away. Do not commit ' +
+    'unless the task asks for a commit; leave the changes uncommitted and say what changed.');
   if (role.skills.length) {
     parts.push(`Skills that fit this role (use them when the task matches; they may be absent on this machine): ${role.skills.join(', ')}.`);
   }

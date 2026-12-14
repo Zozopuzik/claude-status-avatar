@@ -2,7 +2,10 @@
 // stdin. It records the session's state in a file the app watches.
 //
 // Rules: print nothing to stdout (for UserPromptSubmit and SessionStart, stdout
-// is added to Claude's context), never block, always exit 0.
+// is added to Claude's context), never block, always exit 0. One exception: a
+// prompt addressed to "Директор Маскарада" (see DirectorMessage) is put into
+// the overlay's inbox here, and the hook answers with JSON context that tells
+// the session what to reply.
 
 import Darwin
 import Foundation
@@ -100,6 +103,40 @@ if env["CSA_LOG"] != "0" {
         h.seekToEndOfFile()
         h.write(Data(line.utf8))
         try? h.close()
+    }
+}
+
+// MARK: - Director
+
+/// `pid` is alive and is the overlay app.
+func isOverlay(_ pid: Int32) -> Bool {
+    guard pid > 0, kill(pid, 0) == 0 || errno == EPERM else { return false }
+    var buf = [CChar](repeating: 0, count: 4096)
+    guard proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 else { return false }
+    return String(cString: buf).hasSuffix("/ClaudeStatusAvatar")
+}
+
+/// A message for the Director goes into the inbox; the session is told the ids.
+if payload.event == "UserPromptSubmit", env["CSA_DIRECTOR"] != "0",
+   let obj = try? JSONSerialization.jsonObject(with: input) as? [String: Any],
+   let prompt = obj["prompt"] as? String,
+   let parsed = DirectorMessage.parse(prompt) {
+    // <repo>/Sources/csa-hook/main.swift -> <repo>/roles, as in the app.
+    let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+    let roleDirs = [env["CSA_ROLES_DIR"].map { URL(fileURLWithPath: $0) } ?? repo.appendingPathComponent("roles"),
+                    paths.supportDir.appendingPathComponent("roles")]
+    let projects = AppConfig.load(from: paths.configFile).map { $0.projects.map(\.name) }
+    let lines = DirectorMessage.enqueue(parsed, roles: AgentRoles.load(from: roleDirs), projects: projects,
+                                        paths: paths, now: now)
+    let exe = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+    let cli = exe.deletingLastPathComponent().appendingPathComponent("ClaudeStatusAvatar").path
+    let running = DispatchFiles.loadAgents(paths).map { isOverlay($0.pid) } ?? false
+    let out: [String: Any] = ["hookSpecificOutput": [
+        "hookEventName": "UserPromptSubmit",
+        "additionalContext": DirectorMessage.context(lines: lines, cli: cli, overlayRunning: running),
+    ]]
+    if let data = try? JSONSerialization.data(withJSONObject: out) {
+        FileHandle.standardOutput.write(data)
     }
 }
 exit(0)

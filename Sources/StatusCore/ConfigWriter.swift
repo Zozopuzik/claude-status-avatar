@@ -44,6 +44,9 @@ extension AppConfig {
         top.append(("openURL", .string(openURL)))
         top.append(("speechLanguage", .string(speechLanguage)))
         if let speechVoice { top.append(("speechVoice", .string(speechVoice))) }
+        if !remoteControlFolders.isEmpty {
+            top.append(("remoteControlFolders", .array(remoteControlFolders.map(JSONText.string))))
+        }
         return JSONText.object(top).render() + "\n"
     }
 }

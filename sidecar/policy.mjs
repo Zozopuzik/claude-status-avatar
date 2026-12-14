@@ -21,6 +21,8 @@ export { resolvePath, splitCommands, words };
 /** The categories of critical actions, in the words the card shows. */
 export const CRITICAL = {
   push: 'git push и force push',
+  commit: 'коммиты и другие записи в историю git',
+  'send-out': 'отправка данных наружу',
   'rm-rf': 'rm -rf',
   'delete-outside': 'удаление файлов и папок вне рабочей папки',
   deploy: 'деплой и релизы',
@@ -159,6 +161,42 @@ function fileArgs(w) {
 // ---------------------------------------------------------------------------
 // Critical actions in the shell.
 
+/** Hosts on this Mac: sending to them is testing, not sending out. */
+const LOCAL_HOST = /^(localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[?::1\]?|[\w.-]+\.localhost|[\w-]+\.local)$/i;
+
+/** The hosts of the URLs among the arguments ("https://api.x.io/y" -> "api.x.io"). */
+function urlHosts(args) {
+  return args.flatMap((a) => {
+    const m = /^(?:[a-z][a-z0-9+.-]*:\/\/)(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]+)/i.exec(a);
+    if (m) return [m[1]];
+    if (/^:\d+(\/|$)/.test(a)) return ['localhost']; // httpie's :3000/path
+    if (/^(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(a)) return [a.split(/[:/]/)[0]];
+    return [];
+  });
+}
+
+/** Every URL goes to this Mac. No URL at all: unknown, so not local. */
+const allLocal = (hosts) => hosts.length > 0 && hosts.every((h) => LOCAL_HOST.test(h));
+
+/** A request that carries data or changes something on the server. */
+function sendsData(p, args) {
+  if (/^(curl)$/.test(p)) {
+    const method = args.find((a, i) => /^(-X|--request)$/.test(args[i - 1] ?? '') && !/^(GET|HEAD|OPTIONS)$/i.test(a)) ||
+      args.find((a) => /^(-X|--request=)(?!GET$|HEAD$|OPTIONS$)[A-Z]+$/i.test(a));
+    return Boolean(method) || hasShort(args, 'dFT') || args.some((a) => /^-[dFT].+/.test(a)) ||
+      hasLong(args, /^--(data|data-raw|data-binary|data-urlencode|data-ascii|json|form|form-string|upload-file)(=|$)/);
+  }
+  if (p === 'wget') {
+    return hasLong(args, /^--(post-data|post-file|body-data|body-file)(=|$)/) ||
+      args.some((a, i) => (/^--method=/i.test(a) && !/=(GET|HEAD|OPTIONS)$/i.test(a)) ||
+        (a === '--method' && !/^(GET|HEAD|OPTIONS)$/i.test(args[i + 1] ?? '')));
+  }
+  // httpie / xh: a method word, or request items (name=value, name:=json, field@file).
+  const plain = args.filter((a) => !a.startsWith('-'));
+  return /^(POST|PUT|PATCH|DELETE)$/i.test(plain[0] ?? '') || plain.slice(1).some((a) => /^[^:=@/]+(=|:=|@)/.test(a)) ||
+    hasLong(args, /^--(form|multipart|raw)(=|$)/) || hasShort(args, 'f');
+}
+
 const PAY_HOSTS = /api\.stripe\.com|api\.paypal\.com|api-m\.(sandbox\.)?paypal\.com|api\.braintreegateway|checkout\.adyen|connect\.squareup|api\.lemonsqueezy|api\.paddle\.com|api\.revenuecat/i;
 const MSG_HOSTS = /hooks\.slack\.com|slack\.com\/api\/chat|api\.telegram\.org|discord(app)?\.com\/api\/webhooks|api\.twilio\.com|graph\.microsoft\.com\/.*\/(sendMail|messages)|api\.sendgrid\.com|api\.mailgun\.net|api\.postmarkapp\.com|api\.resend\.com|gmail\.googleapis\.com\/.*\/send/i;
 
@@ -204,6 +242,11 @@ function bashCritical({ words: w, raw, cwd, root: agentRoot, sudo, redirects: ou
 
   if (p === 'git') {
     const { sub, rest } = gitCommand(args);
+    const stopping = rest.some((a) => /^--(abort|quit|skip|show-current-patch)$/.test(a));
+    if (/^(commit|merge|rebase|cherry-pick|revert|am|commit-tree)$/.test(sub ?? '') && !stopping &&
+        !(sub === 'commit' && rest.includes('--dry-run'))) {
+      return { category: 'commit', reason: `git ${sub}` };
+    }
     if (sub === 'push') {
       const force = rest.some((a) => /^(-f|--force|--force-with-lease.*|--force-if-includes|--mirror|--delete|-d)$/.test(a) || /^\+/.test(a)) || hasShort(rest, 'f');
       return { category: 'push', reason: force ? 'git push --force' : 'git push' };
@@ -284,6 +327,23 @@ function bashCritical({ words: w, raw, cwd, root: agentRoot, sudo, redirects: ou
   if (p === 'osascript' && /Messages|Mail|send|Slack|Telegram/i.test(raw)) return { category: 'messages', reason: 'отправка сообщения через AppleScript' };
   if (/^(curl|wget|http|https|xh)$/.test(p) && MSG_HOSTS.test(raw)) return { category: 'messages', reason: 'отправка сообщения через API' };
 
+  // Anything else that sends data off this Mac: a request with a body or a
+  // writing method to a host that is not local, a copy to another machine,
+  // a remote shell, a raw socket.
+  if (/^(curl|wget|http|https|xh|xhs)$/.test(p) && sendsData(p, args) && !allLocal(urlHosts(args))) {
+    return { category: 'send-out', reason: `${p}: запрос с данными на ${urlHosts(args)[0] ?? 'внешний адрес'}` };
+  }
+  if (p === 'sftp' && args.some((a) => !a.startsWith('-'))) return { category: 'send-out', reason: 'sftp: обмен файлами с другой машиной' };
+  if (/^(scp|rsync)$/.test(p)) {
+    const plain = args.filter((a) => !a.startsWith('-'));
+    const target = plain[plain.length - 1];
+    if (target && /^[^/.~][^/\s]*:/.test(target) && !/^(localhost|127\.0\.0\.1):/.test(target.replace(/^[^@]*@/, ''))) {
+      return { category: 'send-out', reason: `${p} на ${target.split(':')[0]}` };
+    }
+  }
+  if (p === 'ssh' && !args.some((a) => /^-[VGQ]$/.test(a))) return { category: 'send-out', reason: 'ssh: команды на другой машине' };
+  if (/^(nc|ncat|netcat|telnet|socat|ftp)$/.test(p)) return { category: 'send-out', reason: p };
+
   // Global settings.
   if (p === 'defaults' && /^(write|delete|import|rename)$/.test(args[0] ?? '')) return { category: 'global-settings', reason: `defaults ${args[0]}` };
   if (/^(chsh|networksetup|systemsetup|scutil|csrutil|spctl|tccutil|dscl|nvram|softwareupdate)$/.test(p) &&
@@ -337,6 +397,7 @@ function mcpCritical(tool) {
   if (/(^|[_-])(push|merge)([_-]|$)|push_files|create_or_update_file|delete_file|merge_pull_request|delete_branch|delete_repo/.test(n)) {
     return { category: 'push', reason: `${server}: ${name}` };
   }
+  if (/(^|[_-])commits?([_-]|$)/.test(n) && !/^(get|list)/.test(n)) return { category: 'commit', reason: `${server}: ${name}` };
   if (/(^|[_-])(payment|charge|refund|payout|transfer|purchase|billing|invoice_(send|pay|finali[sz]e))|create_checkout|checkout_session|subscription_(create|cancel|update)/.test(n)) {
     return { category: 'payments', reason: `${server}: ${name}` };
   }

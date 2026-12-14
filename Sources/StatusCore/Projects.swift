@@ -69,20 +69,25 @@ public struct AppConfig: Codable, Equatable, Sendable {
     /// A specific voice identifier; when unset, the best installed voice for
     /// `speechLanguage` is used.
     public var speechVoice: String?
+    /// Folders where "Подключить к Claude" keeps a `claude remote-control`
+    /// running in the background, one per folder (see `RemoteConnection`).
+    /// `~` is expanded. Empty: the button has nothing to connect.
+    public var remoteControlFolders: [String]
 
     public init(projects: [Project], showOtherProjects: Bool = true, onlyRemoteControl: Bool = false,
                 openURL: String = "https://claude.ai/code", speechLanguage: String = "ru-RU",
-                speechVoice: String? = nil) {
+                speechVoice: String? = nil, remoteControlFolders: [String] = []) {
         self.projects = projects
         self.showOtherProjects = showOtherProjects
         self.onlyRemoteControl = onlyRemoteControl
         self.openURL = openURL
         self.speechLanguage = speechLanguage
         self.speechVoice = speechVoice
+        self.remoteControlFolders = remoteControlFolders
     }
 
     enum CodingKeys: String, CodingKey {
-        case projects, showOtherProjects, onlyRemoteControl, openURL, speechLanguage, speechVoice
+        case projects, showOtherProjects, onlyRemoteControl, openURL, speechLanguage, speechVoice, remoteControlFolders
     }
 
     public init(from decoder: Decoder) throws {
@@ -94,6 +99,14 @@ public struct AppConfig: Codable, Equatable, Sendable {
         openURL = try c.decodeIfPresent(String.self, forKey: .openURL) ?? "https://claude.ai/code"
         speechLanguage = try c.decodeIfPresent(String.self, forKey: .speechLanguage) ?? "ru-RU"
         speechVoice = try c.decodeIfPresent(String.self, forKey: .speechVoice)
+        // A list of folders, or one folder as a string; a broken value means none.
+        if let list = try? c.decodeIfPresent([String].self, forKey: .remoteControlFolders) {
+            remoteControlFolders = list
+        } else if let one = try? c.decodeIfPresent(String.self, forKey: .remoteControlFolders) {
+            remoteControlFolders = [one]
+        } else {
+            remoteControlFolders = []
+        }
     }
 
     public static func load(from url: URL) -> AppConfig? {

@@ -60,6 +60,58 @@ public struct DispatchTask: Codable, Equatable, Sendable, Identifiable {
         self.status = status
     }
 
+    enum CodingKeys: String, CodingKey {
+        case id, role, project, folder, task, newDialog, source, createdAt, status, instance, conversation, sessionId,
+             startedAt, finishedAt, answer, summary, error, costUSD
+    }
+
+    /// Other names a hand-written inbox file may use.
+    enum ShortKeys: String, CodingKey { case text, new }
+
+    /// Reads both a full record and the short form a person or the Director
+    /// session writes into `inbox/`: `{"role": "kodzilla", "folder":
+    /// "~/code/shop", "task": "…"}` (`text` for `task`, `new` for
+    /// `newDialog`, `project` instead of or with `folder`). What is missing
+    /// is filled in: the id from the file name, the project from the folder
+    /// (`Dispatcher.accept`), the time from now.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let short = try decoder.container(keyedBy: ShortKeys.self)
+        id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
+        role = try c.decode(String.self, forKey: .role).trimmingCharacters(in: .whitespaces)
+        project = ((try? c.decodeIfPresent(String.self, forKey: .project)) ?? "").trimmingCharacters(in: .whitespaces)
+        folder = ((try? c.decodeIfPresent(String.self, forKey: .folder)) ?? "").trimmingCharacters(in: .whitespaces)
+        if let t = try? c.decodeIfPresent(String.self, forKey: .task) {
+            task = t
+        } else {
+            task = try short.decode(String.self, forKey: .text)
+        }
+        newDialog = (try? c.decodeIfPresent(Bool.self, forKey: .newDialog)) ?? (try? short.decodeIfPresent(Bool.self, forKey: .new))
+        source = try? c.decodeIfPresent(String.self, forKey: .source)
+        createdAt = (try? c.decodeIfPresent(Date.self, forKey: .createdAt)) ?? Date()
+        status = (try? c.decodeIfPresent(Status.self, forKey: .status)) ?? .queued
+        instance = try? c.decodeIfPresent(Int.self, forKey: .instance)
+        conversation = try? c.decodeIfPresent(String.self, forKey: .conversation)
+        sessionId = try? c.decodeIfPresent(String.self, forKey: .sessionId)
+        startedAt = try? c.decodeIfPresent(Date.self, forKey: .startedAt)
+        finishedAt = try? c.decodeIfPresent(Date.self, forKey: .finishedAt)
+        answer = try? c.decodeIfPresent(String.self, forKey: .answer)
+        summary = try? c.decodeIfPresent(String.self, forKey: .summary)
+        error = try? c.decodeIfPresent(String.self, forKey: .error)
+        costUSD = try? c.decodeIfPresent(Double.self, forKey: .costUSD)
+        guard !role.isEmpty else {
+            throw DecodingError.dataCorruptedError(forKey: .role, in: c, debugDescription: "empty role")
+        }
+        guard !project.isEmpty || !folder.isEmpty else {
+            throw DecodingError.dataCorruptedError(forKey: .folder, in: c, debugDescription: "no folder and no project")
+        }
+    }
+
+    /// A short-form task still needs its project worked out.
+    public var needsResolving: Bool {
+        project.isEmpty || folder.isEmpty || !folder.hasPrefix("/")
+    }
+
     public var isFinished: Bool { status == .done || status == .failed || status == .rejected }
 
     /// "kodzilla-2@shop", the agent's id in `--status`.
@@ -206,6 +258,14 @@ public enum DispatchFiles {
     public static func loadAgents(_ paths: Paths) -> AgentStatusFile? {
         guard let data = try? Data(contentsOf: agentsFile(paths)) else { return nil }
         return try? decoder.decode(AgentStatusFile.self, from: data)
+    }
+
+    /// The id of an inbox file: its own `id`, else the file name when that
+    /// is a valid id, else a new one.
+    public static func inboxID(_ task: DispatchTask, fileName: String, now: Date = Date()) -> String {
+        if DispatchNames.isValidTaskID(task.id) { return task.id }
+        if DispatchNames.isValidTaskID(fileName) { return fileName }
+        return DispatchNames.newTaskID(now: now)
     }
 
     /// Task files waiting in `inbox/`, oldest first.

@@ -57,10 +57,24 @@ struct StatusBoard: View {
                         .transition(.scale(scale: 0.6).combined(with: .opacity))
                 }
             }
-            VStack(spacing: 8) {
-                NewAgentButton(store: store, agent: agent, glassSpace: glassSpace)
-                ChatButton(agent: agent, glassSpace: glassSpace)
-                MuteButton(announcer: store.announcer, glassSpace: glassSpace)
+            if let remote = store.remote {
+                // Two by two, so a fourth button does not make the row taller.
+                Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                    GridRow {
+                        NewAgentButton(store: store, agent: agent, glassSpace: glassSpace)
+                        ChatButton(agent: agent, glassSpace: glassSpace)
+                    }
+                    GridRow {
+                        RemoteButton(remote: remote, glassSpace: glassSpace)
+                        MuteButton(announcer: store.announcer, glassSpace: glassSpace)
+                    }
+                }
+            } else {
+                VStack(spacing: 8) {
+                    NewAgentButton(store: store, agent: agent, glassSpace: glassSpace)
+                    ChatButton(agent: agent, glassSpace: glassSpace)
+                    MuteButton(announcer: store.announcer, glassSpace: glassSpace)
+                }
             }
         }
         // Tiles as tall as the tallest one (an agent's tile has a line more).
@@ -406,6 +420,10 @@ struct TileMenu: View {
         if project.configIndex != nil {
             Toggle("Запускать remote-control с приложением",
                    isOn: Binding(get: { store.autostarts(project) }, set: { store.setAutostart($0, for: project) }))
+        }
+        if let remote = store.remote {
+            Divider()
+            RemoteTileItems(remote: remote)
         }
         Divider()
         Button("Открыть claude.ai/code") {

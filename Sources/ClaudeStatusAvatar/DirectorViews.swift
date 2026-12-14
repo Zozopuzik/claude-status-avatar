@@ -62,6 +62,10 @@ struct DirectorTile: View {
             Button("Лог диспетчера") {
                 NSWorkspace.shared.open(dispatcher.paths.supportDir.appendingPathComponent("dispatch.log"))
             }
+            if let remote = dispatcher.remote {
+                Divider()
+                RemoteTileItems(remote: remote)
+            }
         }
         .help(tooltip)
         .accessibilityLabel("\(Self.name): \(statusLine)")
